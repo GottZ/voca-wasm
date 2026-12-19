@@ -139,6 +139,9 @@ export class Respell {
   }
 
   private part(part: string, englishContext: boolean): string {
+    return this.c.frame(() => this.partFrame(part, englishContext));
+  }
+  private partFrame(part: string, englishContext: boolean): string {
     const { re } = this.c;
     const P = this.patterns;
     const lower = this.lower(part);
@@ -184,14 +187,34 @@ export class Respell {
     return this.keepCase(part, re.sub(this.c.p(String.raw`(.)\1\1`), (x) => x.g(1)! + x.g(1)!, this.lower(ge) + said + ending));
   }
 
-  denglischText(text: string): string {
-    const { re } = this.c;
-    const found = [...re.finditer(this.patterns._WORD, text)];
-    const words = found.map((m) => m.g(0)!);
+  /** _WORD.finditer(text), as a scan: [A-Za-zÄÖÜäöüß']+(?:-[A-Za-zÄÖÜäöüß']+)* (a JavaScript engine runs out of
+   *  backtracking stack on millions of hyphenated parts; Python does not). */
+  private words(text: string): { word: string; start: number; end: number }[] {
+    const inWord = (c: number) => (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a) || c === 0x27 ||
+      c === 0xc4 || c === 0xd6 || c === 0xdc || c === 0xe4 || c === 0xf6 || c === 0xfc || c === 0xdf;
+    const out: { word: string; start: number; end: number }[] = [];
+    let i = 0;
+    while (i < text.length) {
+      if (!inWord(text.charCodeAt(i))) { i++; continue; }
+      const start = i;
+      while (i < text.length && inWord(text.charCodeAt(i))) i++;
+      while (i + 1 < text.length && text.charCodeAt(i) === 0x2d && inWord(text.charCodeAt(i + 1))) {
+        i++;
+        while (i < text.length && inWord(text.charCodeAt(i))) i++;
+      }
+      out.push({ word: text.slice(start, i), start, end: i });
+    }
+    return out;
+  }
+
+  denglischText(text: string): string { return this.c.frame(() => this.denglischFrame(text)); }
+  private denglischFrame(text: string): string {
+    const found = this.words(text);
+    const words = found.map((m) => m.word);
     let out = '';
     let last = 0;
     found.forEach((m, index) => {
-      const word = m.g(0)!;
+      const word = m.word;
       const lower = this.lower(word);
       const plural = !this.denglisch.has(lower) && this.denglisch.has(pySlice(lower, 0, -1)) && lower.endsWith('s');
       let neu: string;
@@ -202,10 +225,10 @@ export class Respell {
       } else {
         const parts = word.split('-');
         const english = this.englishNeighbour(words, index);
-        neu = parts.map((p) => this.part(p, english || parts.length > 1)).join('-');
+        neu = this.c.frame(() => parts.map((p) => this.part(p, english || parts.length > 1)).join('-'));   // the genexpr's frame
       }
-      out += text.slice(last, m.start()) + neu;
-      last = m.end();
+      out += text.slice(last, m.start) + neu;
+      last = m.end;
     });
     return out + text.slice(last);
   }
@@ -223,7 +246,8 @@ export class Respell {
   }
 
   /** Text as eSpeak should read it: sounds and English words in German spelling, then st/sp compounds split. */
-  async respell(text: string, ipa: Ipa): Promise<string> {
+  respell(text: string, ipa: Ipa): Promise<string> { return this.c.frameAsync(() => this.respellFrame(text, ipa)); }
+  private async respellFrame(text: string, ipa: Ipa): Promise<string> {
     text = this.denglischText(this.sounds(text));
     return this.compounds(this.c.re.sub(this.c.p(String.raw`\]\]-\[\[`), '_', text), ipa);
   }

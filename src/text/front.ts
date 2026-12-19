@@ -1,12 +1,12 @@
 // The text stage of voca.gottz.de in TypeScript: what py/voca_front.py does with tiny-voca-de's Python modules
 // (sentences, the style of each piece, its phonemes, the cut of a piece that is too long), without Pyodide.
 // Derived from tiny-voca-de v0.2.0 (Apache-2.0), see NOTICE.
-import { Context, type Tables, type Trace } from './context';
+import { Context, type PyStack, type Tables, type Trace } from './context';
 import { NothingToPronounce, Phonemizer, type Espeak } from './phonemize';
 import { TextSplit } from './textsplit';
 import { pySlice, PythonError } from './unicode';
 
-export type { Espeak, Tables, Trace };
+export type { Espeak, PyStack, Tables, Trace };
 export { PythonError };
 
 export interface FrontMeta { styles?: string[]; max_tokens: number; frontend_fingerprint?: string }
@@ -25,6 +25,8 @@ export class TextFront {
   }
 
   set trace(trace: Trace | null) { this.c.trace = trace; }
+  /** Where Python's recursion limit lies (see context.ts); the page's default fits voca_front in Pyodide. */
+  set pyStack(stack: PyStack) { this.c.stack = stack; }
 
   /** The fingerprint of this front end (revision 3), computed from its own tables as text.frontend_fingerprint. */
   async fingerprint(): Promise<string> {
@@ -52,7 +54,10 @@ export class TextFront {
     return used;
   }
 
-  private async read(piece: string, pieceStyle: string, styles: string[], limit: number, out: PlannedPiece[]): Promise<void> {
+  private read(piece: string, pieceStyle: string, styles: string[], limit: number, out: PlannedPiece[]): Promise<void> {
+    return this.c.frameAsync(() => this.readFrame(piece, pieceStyle, styles, limit, out));
+  }
+  private async readFrame(piece: string, pieceStyle: string, styles: string[], limit: number, out: PlannedPiece[]): Promise<void> {
     const ex = this.phonemizer.expressive;
     let styleIndex = 0;
     if (styles.length) {
@@ -77,7 +82,10 @@ export class TextFront {
   }
 
   /** The pieces to speak, in order: piece, style, style_index, ids, stress. */
-  async plan(text: string, style: string | null, meta: FrontMeta): Promise<PlannedPiece[]> {
+  plan(text: string, style: string | null, meta: FrontMeta): Promise<PlannedPiece[]> {
+    return this.c.entry(() => this.planFrame(text, style, meta));
+  }
+  private async planFrame(text: string, style: string | null, meta: FrontMeta): Promise<PlannedPiece[]> {
     const styles = [...(meta.styles ?? [])];
     const limit = Math.trunc(meta.max_tokens) - MARGIN;
     const defaultStyle = style || (styles.length ? styles[0] : 'neutral');
@@ -87,7 +95,10 @@ export class TextFront {
   }
 
   /** The same for the smaller pieces of `piece` (after the model refused it as too long); [] if it has none. */
-  async replan(piece: string, style: string, meta: FrontMeta): Promise<PlannedPiece[]> {
+  replan(piece: string, style: string, meta: FrontMeta): Promise<PlannedPiece[]> {
+    return this.c.entry(() => this.replanFrame(piece, style, meta));
+  }
+  private async replanFrame(piece: string, style: string, meta: FrontMeta): Promise<PlannedPiece[]> {
     const styles = [...(meta.styles ?? [])];
     const limit = Math.trunc(meta.max_tokens) - MARGIN;
     const out: PlannedPiece[] = [];

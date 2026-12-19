@@ -329,7 +329,8 @@ export class PyRe {
       if (cp > 0xffff) i++;
     }
     const points = [...above].sort((a, b) => a - b);
-    const key = (p.ignoreCase ? 'i' : '-') + p.body + '\u0000' + String.fromCodePoint(...points.filter((x) => x < 0xd800 || x > 0xdfff));
+    let key = (p.ignoreCase ? 'i' : '-') + p.body + '\u0000';
+    for (const x of points) key += x < 0xd800 || x > 0xdfff ? String.fromCodePoint(x) : `\\${x}`;
     let c = this.compiledFor.get(key);
     if (!c) {
       const narrow: Narrow = (set) => {

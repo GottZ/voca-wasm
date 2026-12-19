@@ -194,20 +194,25 @@ export class Phonemizer {
     return { symbols, ids, stress, unknown };
   }
 
-  /** text._word_ipa: eSpeak's IPA of one word (lru_cache in Python). */
+  /** text._word_ipa: eSpeak's IPA of one word (functools.lru_cache(maxsize=65536) in Python: the least recently used
+   *  word leaves first). */
   private async wordIpaOf(word: string): Promise<string> {
     this.c.trace?.('word', word);
     let ipa = this.wordIpa.get(word);
-    if (ipa === undefined) {
-      ipa = await this.espeak.ipa(word);
-      if (this.wordIpa.size >= 65536) this.wordIpa.clear();
+    if (ipa !== undefined) {
+      this.wordIpa.delete(word);
       this.wordIpa.set(word, ipa);
+      return ipa;
     }
+    ipa = await this.espeak.ipa(word);
+    this.wordIpa.set(word, ipa);
+    if (this.wordIpa.size > 65536) this.wordIpa.delete(this.wordIpa.keys().next().value!);
     return ipa;
   }
 
   /** _phonemize_de_v2_pieces: a German text span -> [is_punctuation, value] pieces. */
-  private async v2Pieces(text: string): Promise<Piece[]> {
+  private v2Pieces(text: string): Promise<Piece[]> { return this.c.frameAsync(() => this.v2PiecesFrame(text)); }
+  private async v2PiecesFrame(text: string): Promise<Piece[]> {
     const { re, uni } = this.c;
     const trace = this.c.trace;
     const given: string[] = [];
@@ -251,7 +256,8 @@ export class Phonemizer {
   }
 
   /** phonemize(text), front end revision 3 */
-  async phonemize(text: string): Promise<Phonemized> {
+  phonemize(text: string): Promise<Phonemized> { return this.c.frameAsync(() => this.phonemizeFrame(text)); }
+  private async phonemizeFrame(text: string): Promise<Phonemized> {
     const { re, uni } = this.c;
     if (!uni.strip(text)) throw new PythonError('ValueError', 'text must not be empty');
     const pieces: Piece[] = [];
@@ -266,7 +272,7 @@ export class Phonemizer {
       if (seg.startsWith(PARA_OPEN) && seg.endsWith(PARA_CLOSE)) {
         pieces.push(['para', uni.index(paras, uni.int(pySlice(seg, 1, -1)))]);
       } else {
-        pieces.push(...await this.v2Pieces(seg));
+        for (const piece of await this.v2Pieces(seg)) pieces.push(piece);
       }
     }
     return this.tokenize(pieces);

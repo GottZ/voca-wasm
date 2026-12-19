@@ -300,8 +300,15 @@ export class PyUnicode {
   /** int(s) as Python parses a str in base 10: whitespace around, a sign, decimal digits of any script with single
    *  underscores between them; at most 4300 digits. */
   int(s: string): bigint {
-    const bad = () => new PythonError('ValueError', `invalid literal for int() with base 10: ${this.repr(s)}`);
-    const a = cps(this.strip(s));
+    // CPython: "invalid literal ... %.200R" (the repr cut at 200 characters); whitespace is what Py_ISSPACE takes
+    // among ASCII and str.isspace() above it (so not \x1c-\x1f).
+    const bad = () => new PythonError('ValueError', `invalid literal for int() with base 10: ${pySlice(this.repr(s), 0, 200)}`);
+    const space = (ch: string) => { const c = ch.codePointAt(0)!; return c < 0x80 ? c === 0x20 || (c >= 0x09 && c <= 0x0d) : this.isSpace(c); };
+    let a = cps(s);
+    let lo = 0, hi = a.length;
+    while (lo < hi && space(a[lo])) lo++;
+    while (hi > lo && space(a[hi - 1])) hi--;
+    a = a.slice(lo, hi);
     let i = 0;
     let negative = false;
     if (a[0] === '+' || a[0] === '-') {

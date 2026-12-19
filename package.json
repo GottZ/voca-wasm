@@ -1,0 +1,20 @@
+{
+  "name": "voca-wasm",
+  "private": true,
+  "version": "0.1.0",
+  "description": "tiny-voca-de German text-to-speech in the browser (WebAssembly)",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "espeak-ng": "1.0.2",
+    "onnxruntime-web": "1.31.1",
+    "pyodide": "314.0.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

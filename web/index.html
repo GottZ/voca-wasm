@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>voca: deutsches Text-to-Speech im Browser</title>
+<meta name="description" content="tiny-voca-de, ein deutsches Sprachmodell mit 20 MB, läuft hier vollständig im Browser (WebAssembly).">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="STYLE_FILE">
+</head>
+<body>
+<main>
+<h1>voca</h1>
+<p class="lead">Ein deutsches Sprachmodell mit 20&nbsp;MB, das vollständig in diesem Browser rechnet. Kein Text verlässt das Gerät.</p>
+
+<label for="text">Text</label>
+<textarea id="text" rows="6" spellcheck="true" lang="de"></textarea>
+<div id="examples" class="chips" aria-label="Beispiele"></div>
+<p class="hint">Stil je Satz auch als Marke im Text: <code>[begeistert]</code>, <code>[traurig]</code>, <code>[genervt]</code>, <code>[warm]</code>; Laute: <code>[lacht]</code>, <code>[puh]</code>, <code>[ähm]</code>.</p>
+
+<div class="grid">
+  <label>Stimme <select id="voice"></select></label>
+  <label>Stil <select id="style"></select></label>
+  <label>Tempo <span id="speed-value" class="value"></span><input id="speed" type="range" min="0.7" max="1.5" step="0.05" value="1"></label>
+  <label>Tonhöhe <span id="pitch-value" class="value"></span><input id="pitch" type="range" min="-4" max="4" step="0.5" value="0"></label>
+  <label>Melodie <span id="range-value" class="value"></span><input id="range" type="range" min="0.5" max="1.5" step="0.05" value="1"></label>
+</div>
+
+<div class="actions">
+  <button id="speak" type="button" class="primary" disabled>Sprechen</button>
+  <button id="stop" type="button" disabled>Stopp</button>
+  <a id="save" download="voca.wav" hidden>WAV speichern</a>
+</div>
+<progress id="bar" value="0" max="5"></progress>
+<p id="status" role="status" aria-live="polite">Lädt …</p>
+
+<details>
+<summary>Was hier läuft</summary>
+<p>Das Modell ist <a href="https://github.com/marselnenaj/tiny-voca-de" rel="noopener">tiny-voca-de</a> v0.2.0 von marselnenaj (Apache-2.0), aufgebaut auf tiny-voca von n4ze3m: 4,5&nbsp;Millionen Parameter, zwei Stimmen, zwölf Stile, 24&nbsp;kHz. Die Seite verändert es nicht. Seine eigenen Textregeln (Zahlen, Daten, Lehnwörter, Abkürzungen) laufen unverändert als Python in <a href="https://pyodide.org/" rel="noopener">Pyodide</a> (MPL-2.0). Die Lautumschrift erzeugt <a href="https://github.com/espeak-ng/espeak-ng" rel="noopener">eSpeak&nbsp;NG</a> als WebAssembly, dieselbe Fassung, mit der das Modell trainiert wurde (npm <code>espeak-ng</code> 1.0.2, GPL-3.0-or-later, als eigenes Modul geladen). Gerechnet wird mit <a href="https://onnxruntime.ai/" rel="noopener">ONNX Runtime Web</a> (MIT).</p>
+<p>Beim ersten Besuch lädt die Seite rund ASSET_MB&nbsp;MB und hält sie danach im Speicher des Browsers. Die erzeugte Sprache ist künstlich; das Modell trägt laut seinem Autor eine hörbar nicht störende Kennzeichnung im Ton.</p>
+<p>Lizenztexte: <a href="LICENSES.txt">LICENSES.txt</a>. Quelltext der Seite: <a href="SOURCE.txt">SOURCE.txt</a>.</p>
+</details>
+</main>
+<script type="module" src="APP_FILE"></script>
+</body>
+</html>

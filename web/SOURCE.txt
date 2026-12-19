@@ -1,0 +1,16 @@
+voca.gottz.de: sources
+
+This page runs tiny-voca-de v0.2.0 unchanged in the browser.
+
+This page's own source (build, worker, engine, tests): https://github.com/GottZ/voca-wasm
+
+Model and text rules (Apache-2.0):   https://github.com/marselnenaj/tiny-voca-de  (tag v0.2.0)
+  built on tiny-voca (Apache-2.0):   https://github.com/n4ze3m/tiny-voca
+eSpeak NG as WebAssembly (GPL-3.0-or-later), loaded as a separate module (espeak-ng.*.wasm):
+  npm package espeak-ng 1.0.2:       https://github.com/ianmarmour/espeak-ng.js
+  eSpeak NG:                         https://github.com/espeak-ng/espeak-ng
+Pyodide 314.0.8 (MPL-2.0):           https://github.com/pyodide/pyodide
+ONNX Runtime Web 1.31.1 (MIT):       https://github.com/microsoft/onnxruntime
+
+The page's own code (worker, engine, the Python layer voca_front.py) is Apache-2.0. The part that calls eSpeak NG
+follows tools/espeak-de.mjs of tiny-voca-de. The files of the text rules are served unchanged inside front.*.json.gz.

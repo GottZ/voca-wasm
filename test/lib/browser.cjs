@@ -5,12 +5,13 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-async function launch({ profile = null } = {}) {
+async function launch({ profile = null, protocolTimeout = 180000 } = {}) {
   const dir = profile ?? fs.mkdtempSync(path.join(os.homedir(), '.cache', 'voca-test-'));
   const browser = await puppeteer.launch({
     headless: true,
     userDataDir: dir,
     args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'],
+    protocolTimeout,
   });
   const cleanup = async () => {
     await browser.close();

@@ -8,7 +8,15 @@ const STYLE_NAMES: Record<string, string> = {
   neutral: 'neutral', warm: 'warm', happy: 'fröhlich', excited: 'begeistert', amused: 'amüsiert', empathetic: 'einfühlsam',
   sad: 'traurig', surprised: 'überrascht', thinking: 'nachdenklich', serious: 'seriös', whisper: 'flüsternd', annoyed: 'genervt',
 };
-const STAGES: Record<string, string> = { model: 'Sprachmodell', espeak: 'Lautumschrift (eSpeak NG)', ort: 'Rechenkern', front: 'Textregeln', pyodide: 'Python-Laufzeit' };
+const STAGES: Record<string, string> = { model: 'Sprachmodell', espeak: 'Lautumschrift (eSpeak NG)', ort: 'Rechenkern', front: 'Textregeln', pyodide: 'Python-Laufzeit', text: 'Textregeln' };
+// The text rules: tiny-voca-de's Python modules in Pyodide ("py") or their TypeScript translation ("ts"). The build
+// sets the default (VOCA_FRONT); ?front=ts or ?front=py chooses for one visit.
+declare const VOCA_FRONT: string;
+const asked = new URLSearchParams(location.search).get('front');
+const FRONT = asked === 'ts' || asked === 'py' ? asked : VOCA_FRONT === 'ts' ? 'ts' : 'py';
+$('rules-py').hidden = FRONT !== 'py';
+$('rules-ts').hidden = FRONT !== 'ts';
+$('asset-mb').textContent = $('asset-mb').dataset[FRONT] ?? '';
 const EXAMPLES = [
   'Hallo! Ich bin ein kleines deutsches Sprachmodell und laufe komplett in deinem Browser.',
   'Das Update kommt nach dem Meeting um 14:30 Uhr, und das Feedback zum neuen Design war echt nice!',
@@ -76,6 +84,8 @@ worker.onmessage = (event: MessageEvent) => {
     m.meta.voices.forEach((name: string, i: number) => voice.add(new Option(name === 'DE-F' ? 'DE-F (weiblich)' : name === 'DE-M' ? 'DE-M (männlich)' : name, String(i))));
     m.meta.styles.forEach((name: string) => style.add(new Option(STYLE_NAMES[name] ?? name, name)));
     say(`Bereit nach ${(m.ms / 1000).toFixed(1)} s (${m.threads} ${m.threads === 1 ? 'Thread' : 'Threads'}). Alles rechnet in diesem Browser, kein Text verlässt das Gerät.`);
+    document.body.dataset.front = m.front;
+    document.body.dataset.readyMs = String(m.ms);
     document.body.dataset.ready = '1';
     controls(); return;
   }
@@ -109,4 +119,4 @@ worker.onmessage = (event: MessageEvent) => {
 worker.onerror = (event) => { say(`Fehler im Worker: ${event.message}`); document.body.dataset.error = event.message; };
 text.value = EXAMPLES[0];
 controls(); say('Lädt …');
-worker.postMessage({ type: 'init' });
+worker.postMessage({ type: 'init', front: FRONT });

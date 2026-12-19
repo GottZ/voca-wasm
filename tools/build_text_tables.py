@@ -1,11 +1,12 @@
 # Writes src/text/tables.json: the tables of tiny-voca-de's German text stage (front end revision 3) and the
 # Python character facts the TypeScript port needs, read from the upstream modules themselves.
 #
-#   TINY_VOCA_ESPEAK=wasm python3 -I tools/build_text_tables.py [--check]
+#   TINY_VOCA_ESPEAK=wasm python3 -I tools/build_text_tables.py [--check | --check-all]
 #
 # The tables are data from tiny-voca-de v0.2.0 (Apache-2.0, see NOTICE); the Unicode facts are those of the Python
-# that runs this script (CPython 3.14, Unicode 16.0, the same as Pyodide 314). --check compares with the file
-# instead of writing it.
+# that runs this script (CPython 3.14, Unicode 16.0, the same as Pyodide 314). --check compares the tables from the
+# upstream modules with the file and that this Python has the file's Unicode version (seconds); --check-all also
+# recomputes the Unicode facts (about a minute).
 import json
 import os
 import re
@@ -105,14 +106,14 @@ def unicode_tables():
     }
 
 
-def tables():
+def tables(with_unicode=True):
     if T.frontend() != "de":
         fail("the upstream front end is not the German one")
     T.set_de_revision(3)
     return {
         "_about": "Tables of tiny-voca-de v0.2.0's German text stage (Apache-2.0, see NOTICE), made by "
                   "tools/build_text_tables.py from the upstream modules; unicode: Python's character facts.",
-        "unicode": unicode_tables(),
+        "unicode": unicode_tables() if with_unicode else None,
         "text": {
             "fingerprint3": T.frontend_fingerprint(),
             "specials": list(T.SPECIALS),
@@ -157,8 +158,18 @@ def tables():
 
 
 def main():
-    data = json.dumps(tables(), ensure_ascii=False, separators=(",", ":")) + "\n"
     if "--check" in sys.argv:
+        stored = json.load(open(OUT, encoding="utf-8"))
+        fresh = tables(with_unicode=False)
+        if {k: v for k, v in stored.items() if k != "unicode"} != {k: v for k, v in fresh.items() if k != "unicode"}:
+            fail(f"{OUT} differs from the upstream modules; run tools/build_text_tables.py")
+        if (stored["unicode"]["python"].rsplit(".", 1)[0], stored["unicode"]["version"]) != \
+                (sys.version.split()[0].rsplit(".", 1)[0], unicodedata.unidata_version):
+            fail(f"{OUT} has the character facts of Python {stored['unicode']['python']} (Unicode {stored['unicode']['version']})")
+        print("tables.json matches the upstream modules")
+        return
+    data = json.dumps(tables(), ensure_ascii=False, separators=(",", ":")) + "\n"
+    if "--check-all" in sys.argv:
         if open(OUT, encoding="utf-8").read() != data:
             fail(f"{OUT} differs from the upstream modules; run tools/build_text_tables.py")
         print("tables.json matches the upstream modules")

@@ -5,10 +5,10 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
   const { PyUnicode, PyRe } = mod;
   const uni = new PyUnicode(tables.unicode);
   const re = new PyRe(uni);
-  const full = (p, i = false) => new RegExp(`^(?:${re.compile(p, i).re.source})$`, 'u');
+  const full = (p, i = false) => new RegExp(`^(?:${re.full(re.compile(p, i)).source})$`, 'u');
   const space = full(String.raw`\s`), digit = full(String.raw`\d`), word = full(String.raw`\w`);
-  const boundary = new RegExp(`^a(?:${re.compile(String.raw`\b`).re.source})[\\s\\S]$`, 'u');
-  const letters = new RegExp(`^(?:${re.compile(String.raw`[^\W\d_]`).re.source})$`, 'u');
+  const boundary = new RegExp(`^a(?:${re.full(re.compile(String.raw`\b`)).source})[\\s\\S]$`, 'u');
+  const letters = new RegExp(`^(?:${re.full(re.compile(String.raw`[^\W\d_]`)).source})$`, 'u');
   const counts = {};
   let errors = 0;
   const fail = (what, detail) => { counts[what] = (counts[what] ?? 0) + 1; if (errors++ < 60) log(`DIFF ${what} ${detail}`); };

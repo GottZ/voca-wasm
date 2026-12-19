@@ -13,4 +13,7 @@ Pyodide 314.0.8 (MPL-2.0):           https://github.com/pyodide/pyodide
 ONNX Runtime Web 1.31.1 (MIT):       https://github.com/microsoft/onnxruntime
 
 The page's own code (worker, engine, the Python layer voca_front.py) is Apache-2.0. The part that calls eSpeak NG
-follows tools/espeak-de.mjs of tiny-voca-de. The files of the text rules are served unchanged inside front.*.json.gz.
+follows tools/espeak-de.mjs of tiny-voca-de. The text rules run one of two ways: tiny-voca-de's Python files,
+served unchanged inside front.*.json.gz and run in Pyodide; or (?front=ts) their translation to TypeScript inside
+worker.js, with the tables of those files in text.*.json.gz (Apache-2.0, a derivative of tiny-voca-de v0.2.0;
+the translation lives in src/text of the page's repository, with a NOTICE that says what was changed).

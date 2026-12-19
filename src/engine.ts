@@ -1,6 +1,9 @@
 // The speech engine of voca.gottz.de, the same in the browser's worker and under Node (tests):
-// text -> tiny-voca-de's own Python front end (Pyodide) -> eSpeak NG (WebAssembly, npm espeak-ng 1.0.2, the build
-// the model was trained with) -> tokens -> the released ONNX graph (ONNX Runtime Web) -> 24 kHz audio.
+// text -> tiny-voca-de's text rules -> eSpeak NG (WebAssembly, npm espeak-ng 1.0.2, the build the model was trained
+// with) -> tokens -> the released ONNX graph (ONNX Runtime Web) -> 24 kHz audio.
+// The text rules run one of two ways: tiny-voca-de's own Python modules in Pyodide ("py"), or their TypeScript
+// translation in src/text ("ts"); both give the same pieces (test/text-parity.mjs).
+import { TextFront, type Tables } from './text/front';
 
 export interface Meta {
   sample_rate: number; voices: string[]; styles: string[]; max_tokens: number; frontend_fingerprint: string;
@@ -8,8 +11,9 @@ export interface Meta {
 export interface Piece { piece: string; style: string; style_index: number; ids: number[]; stress: number[] }
 export interface Controls { voice: number; speed: number; pitchShift: number; pitchRange: number }
 export interface Parts {
-  pyodide: any;                       // a loaded Pyodide
-  frontFiles: Record<string, string>; // path below /front -> text (tiny_voca/*.py, *.json, voca_front.py)
+  pyodide?: any;                       // "py": a loaded Pyodide
+  frontFiles?: Record<string, string>; // "py": path below /front -> text (tiny_voca/*.py, *.json, voca_front.py)
+  textTables?: Tables;                 // "ts": src/text/tables.json
   espeakFactory: (options: any) => Promise<any>;   // default export of espeak-ng/dist/espeak-ng.js
   espeakWasm: WebAssembly.Module;     // compiled espeak-ng.wasm
   ort: any;                           // onnxruntime-web
@@ -24,11 +28,21 @@ const clean = (ipa: string) => ipa.trim().replaceAll('??', 'ʊɐ');
 export class Engine {
   readonly meta: Meta;
   private front: any;
+  private ts: TextFront | null = null;
   constructor(private p: Parts) { this.meta = JSON.parse(p.metaJson); }
 
+  /** Which text rules run: "ts" (TypeScript) or "py" (Pyodide). */
+  get textRules(): 'ts' | 'py' { return this.ts ? 'ts' : 'py'; }
+
   async init(): Promise<void> {
+    if (this.p.textTables) {
+      this.ts = new TextFront(this.p.textTables, { ipa: (word) => this.one(word), many: (pieces) => this.many(pieces) });
+      const used = await this.ts.check(this.meta);
+      if (used !== this.meta.frontend_fingerprint) throw new Error('front end fingerprint differs from the model');
+      return;
+    }
     const py = this.p.pyodide;
-    for (const [path, text] of Object.entries(this.p.frontFiles)) {
+    for (const [path, text] of Object.entries(this.p.frontFiles!)) {
       const full = `/front/${path}`;
       py.FS.mkdirTree(full.slice(0, full.lastIndexOf('/')));
       py.FS.writeFile(full, text);
@@ -74,7 +88,9 @@ export class Engine {
   }
 
   /** The pieces of `text` in speaking order (sentences, their style, their phonemes). */
-  plan(text: string, style: string | null): Promise<Piece[]> { return this.ask('plan', text, style, this.p.metaJson); }
+  plan(text: string, style: string | null): Promise<Piece[]> {
+    return this.ts ? this.ts.plan(text, style, this.meta) : this.ask('plan', text, style, this.p.metaJson);
+  }
 
   private async run(piece: Piece, c: Controls): Promise<Float32Array> {
     const { ort, session } = this.p;
@@ -98,7 +114,8 @@ export class Engine {
   /** Audio of one planned piece; a piece the graph refuses as too long is read in its smaller pieces. */
   async speakPiece(piece: Piece, c: Controls): Promise<Float32Array[]> {
     try { return [await this.run(piece, c)]; } catch (error) {
-      const parts = await this.ask('replan', piece.piece, piece.style, this.p.metaJson);
+      const parts = this.ts ? await this.ts.replan(piece.piece, piece.style, this.meta)
+        : await this.ask('replan', piece.piece, piece.style, this.p.metaJson);
       if (!parts.length) throw error;
       const waves: Float32Array[] = [];
       for (const part of parts) waves.push(...await this.speakPiece(part, c));

@@ -46,17 +46,18 @@ async function dropOld(): Promise<void> {
   for (const request of await cache.keys()) if (!keep.has(request.url)) await cache.delete(request);
 }
 
-async function init(): Promise<void> {
+// The text rules: "py" (tiny-voca-de's Python modules in Pyodide) or "ts" (their TypeScript translation, src/text).
+async function init(front: 'py' | 'ts'): Promise<void> {
   const started = performance.now();
   assets = await (await fetch(BASE + 'assets.json', { cache: 'no-cache' })).json();
-  const stages = ['model', 'espeak', 'ort', 'front', 'pyodide'];
+  const stages = front === 'ts' ? ['model', 'espeak', 'ort', 'text'] : ['model', 'espeak', 'ort', 'front', 'pyodide'];
   let done = 0;
   const step = (stage: string) => post({ type: 'progress', stage, done: ++done, total: stages.length });
-  const [model, espeak, ortWasm, front, metaJson] = await Promise.all([
+  const [model, espeak, ortWasm, rules, metaJson] = await Promise.all([
     bytes('model').then((b) => (step('model'), b)),
     bytes('espeak').then((b) => (step('espeak'), b)),
     bytes('ort').then((b) => (step('ort'), b)),
-    bytes('front').then((b) => (step('front'), b)),
+    bytes(front === 'ts' ? 'text' : 'front').then((b) => (step(front === 'ts' ? 'text' : 'front'), b)),
     fetchCached('meta').then((r) => r.text()),
   ]);
   const threads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 1)) : 1;
@@ -64,17 +65,19 @@ async function init(): Promise<void> {
   ort.env.wasm.wasmBinary = ortWasm;
   ort.env.wasm.wasmPaths = { mjs: BASE + assets['ort-mjs'] } as any;
   const [pyodide, espeakWasm, session] = await Promise.all([
-    loadPyodide({ indexURL: BASE + 'pyodide/' }).then((p: any) => (step('pyodide'), p)),
+    front === 'ts' ? null : loadPyodide({ indexURL: BASE + 'pyodide/' }).then((p: any) => (step('pyodide'), p)),
     WebAssembly.compile(espeak),
     ort.InferenceSession.create(new Uint8Array(model), { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }),
   ]);
-  const frontFiles = JSON.parse(new TextDecoder().decode(front));
-  engine = new Engine({ pyodide, frontFiles, espeakFactory: ESpeak as any, espeakWasm, ort, session, metaJson });
+  const parsed = JSON.parse(new TextDecoder().decode(rules));
+  engine = front === 'ts'
+    ? new Engine({ textTables: parsed, espeakFactory: ESpeak as any, espeakWasm, ort, session, metaJson })
+    : new Engine({ pyodide, frontFiles: parsed, espeakFactory: ESpeak as any, espeakWasm, ort, session, metaJson });
   await engine.init();
   // One short run warms eSpeak and the graph, so the first request is not the slow one.
   for (const piece of await engine.plan('Hallo.', null)) await engine.speakPiece(piece, { voice: 0, speed: 1, pitchShift: 0, pitchRange: 1 });
   dropOld().catch(() => {});
-  post({ type: 'ready', meta: engine.meta, threads, ms: Math.round(performance.now() - started) });
+  post({ type: 'ready', meta: engine.meta, threads, front: engine.textRules, ms: Math.round(performance.now() - started) });
 }
 
 // tiny-voca-de's lead_in.py: the silence before the first sound of an answer, less 100 ms.
@@ -126,7 +129,7 @@ let queue: Promise<void> = Promise.resolve();
 self.onmessage = (event: MessageEvent) => {
   const m = event.data;
   if (m.type === 'stop') { cancelled.add(m.id); return; }
-  queue = queue.then(() => (m.type === 'init' ? init() : speak(m))).catch((error) => {
+  queue = queue.then(() => (m.type === 'init' ? init(m.front === 'ts' ? 'ts' : 'py') : speak(m))).catch((error) => {
     post({ type: 'error', id: m.id ?? null, message: String(error?.message ?? error) });
   });
 };

@@ -1,22 +1,25 @@
-// Parität der Engine (Pyodide + eSpeak-WASM + ONNX Runtime Web) gegen das Gold der Python-Referenz.
+// Parität der Engine (Textregeln + eSpeak-WASM + ONNX Runtime Web) gegen das Gold der Python-Referenz.
+//   node test/parity.mjs [--front ts|py]      (py: tiny-voca-de's Python in Pyodide, ts: src/text; default py)
 import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { loadPyodide } from 'pyodide';
 import * as ort from 'onnxruntime-web';
 import ESpeak from 'espeak-ng/dist/espeak-ng.js';
 const W = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const front = process.argv.includes('--front') ? process.argv[process.argv.indexOf('--front') + 1] : 'py';
 await build({ entryPoints: [W + '/src/engine.ts'], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', outfile: W + '/build/engine.mjs', logLevel: 'warning' });
 const { Engine } = await import(pathToFileURL(W + '/build/engine.mjs').href);
 const t0 = Date.now();
-const pyodide = await loadPyodide();
 const espeakWasm = await WebAssembly.compile(readFileSync(W + '/node_modules/espeak-ng/dist/espeak-ng.wasm'));
 ort.env.wasm.numThreads = 1;
 const session = await ort.InferenceSession.create(readFileSync(W + '/.work/release/tiny-voca-de.onnx'), { executionProviders: ['wasm'] });
 const metaJson = readFileSync(W + '/.work/release/tiny-voca-de.json', 'utf8');
-const engine = new Engine({ pyodide, frontFiles: JSON.parse(readFileSync(W + '/build/front.json', 'utf8')), espeakFactory: ESpeak, espeakWasm, ort, session, metaJson });
+const rules = front === 'ts'
+  ? { textTables: JSON.parse(readFileSync(W + '/src/text/tables.json', 'utf8')) }
+  : { pyodide: await (await import('pyodide')).loadPyodide(), frontFiles: JSON.parse(readFileSync(W + '/build/front.json', 'utf8')) };
+const engine = new Engine({ ...rules, espeakFactory: ESpeak, espeakWasm, ort, session, metaJson });
 await engine.init();
-console.log('bereit nach', Date.now() - t0, 'ms');
+console.log('textregeln', engine.textRules, 'bereit nach', Date.now() - t0, 'ms');
 const gold = JSON.parse(readFileSync(W + '/.work/gold/gold.json', 'utf8'));
 let bad = 0, pieces = 0, worstRms = 0, tPlan = 0, tRun = 0, seconds = 0;
 for (const [n, g] of gold.entries()) {

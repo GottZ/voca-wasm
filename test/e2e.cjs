@@ -1,5 +1,5 @@
 // End to end in headless Chrome against a local server with the production headers:
-//   node test/e2e.cjs URL OUTDIR
+//   node test/e2e.cjs URL OUTDIR        (URL with ?front=ts or ?front=py checks that those text rules run)
 const fs = require('fs');
 const { launch } = require('./lib/browser.cjs');
 const [url, out] = process.argv.slice(2);
@@ -21,6 +21,9 @@ fs.mkdirSync(out, { recursive: true });
     const status = await page.$eval('#status', (e) => e.textContent);
     check('ready', await page.evaluate(() => document.body.dataset.ready === '1'), `${Date.now() - t0} ms; ${status}`);
     check('crossOriginIsolated', await page.evaluate(() => self.crossOriginIsolated));
+    const front = await page.evaluate(() => document.body.dataset.front);
+    const wanted = new URL(url).searchParams.get('front');
+    check('text rules', !wanted || front === wanted, `${front}${wanted ? ' (asked ' + wanted + ')' : ''}`);
     check('one host', hosts.size === 1, [...hosts].join(','));
     console.log('     geladen', (sizes.reduce((a, b) => a + b, 0) / 1e6).toFixed(1), 'MB in', sizes.length, 'Antworten');
     await page.screenshot({ path: `${out}/1-ready.png`, fullPage: true });

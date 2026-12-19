@@ -10,11 +10,19 @@
 // Supported: literals, escapes (also \uXXXX, \xXX, \UXXXXXXXX), back references \1-\9, classes with ranges and
 // \d\s\w\D\S\W, groups (?:..), (?=..), (?!..), (?<=..), (?<!..), a leading (?i), alternation, greedy and lazy
 // quantifiers. Anything else throws, so an unsupported pattern cannot be mistranslated silently.
+// The classes stand for Python's full sets, but a JavaScript engine compiles a pattern with \w (about 800 ranges) in
+// tens of milliseconds. So each pattern is compiled for the text it is applied to: below U+0300 with the full sets,
+// above only with the code points that occur in that text (exact for that text, and small; cached by those points).
 // Adapted from kartoffel-wasm's src/frontend/pyre.ts (same author, Apache-2.0 there).
 
 import { escapeCodePoint, PyUnicode, RangeSet } from './unicode';
 
 const HEX = /^[0-9a-fA-F]+$/;
+
+/** Code points from here on enter a compiled class only if the text has them. */
+export const NARROW_FROM = 0x300;
+
+type Narrow = (set: RangeSet) => RangeSet;
 
 class Translator {
   private pos = 0;
@@ -22,9 +30,10 @@ class Translator {
   private readonly wordClass: string;
   groups = 0;
 
-  constructor(private readonly pattern: string, private readonly ignoreCase: boolean, private readonly uni: PyUnicode) {
+  constructor(private readonly pattern: string, private readonly ignoreCase: boolean, private readonly uni: PyUnicode,
+    private readonly narrow: Narrow) {
     this.cps = Array.from(pattern, (c) => c.codePointAt(0)!);
-    this.wordClass = `[${uni.word.classBody()}]`;
+    this.wordClass = `[${narrow(uni.word).classBody()}]`;
   }
 
   translate(): string {
@@ -121,9 +130,9 @@ class Translator {
 
   private categorySet(letter: string): RangeSet | null {
     switch (letter) {
-      case 'd': return this.uni.decimal;
-      case 's': return this.uni.space;
-      case 'w': return this.uni.word;
+      case 'd': return this.narrow(this.uni.decimal);
+      case 's': return this.narrow(this.uni.space);
+      case 'w': return this.narrow(this.uni.word);
       default: return null;
     }
   }
@@ -167,7 +176,8 @@ class Translator {
     if (!this.ignoreCase) return escapeCodePoint(cp);
     const variants = this.uni.caseVariants(cp);
     if (variants.length === 1) return escapeCodePoint(cp);
-    return `[${RangeSet.of(variants).classBody()}]`;
+    const set = this.narrow(RangeSet.of(variants));
+    return set.bounds.length ? `[${set.classBody()}]` : escapeCodePoint(cp);
   }
 
   private charClass(): string {
@@ -236,9 +246,9 @@ class Translator {
         else members.push(cp);
       }
     }
-    let set = RangeSet.of(members);
+    let set = this.narrow(RangeSet.of(members));
     if (sets) set = set.union(sets);
-    if (!negated.length) return `[${negate ? '^' : ''}${set.classBody()}]`;
+    if (!negated.length) return set.bounds.length || negate ? `[${negate ? '^' : ''}${set.classBody()}]` : '[^\\s\\S]';
     // [^\W\d_] and the like: a class with a negated category is an alternation of lookahead-checked parts.
     // Python: a character is in the class if it is in a member set or outside one of the negated sets.
     if (negated.length !== 1) this.fail('more than one negated category in a class');
@@ -261,9 +271,10 @@ export interface PyMatch {
 export interface PyPattern {
   readonly source: string;        // the Python pattern
   readonly ignoreCase: boolean;
-  readonly re: RegExp;            // global, unicode
-  readonly sticky: RegExp;        // for re.match
+  readonly body: string;          // without a leading (?i)
 }
+
+interface Compiled { g: RegExp; y: RegExp }
 
 function wrap(m: RegExpExecArray, s: string): PyMatch {
   return {
@@ -279,51 +290,90 @@ function wrap(m: RegExpExecArray, s: string): PyMatch {
 
 /** The compiled patterns of one front end, with the Python sources they were made from. */
 export class PyRe {
-  private readonly cache = new Map<string, PyPattern>();
-  /** Every pattern compiled, in order of first use: lets a test compare them with Python's. */
+  private readonly patterns = new Map<string, PyPattern>();
+  private readonly compiledFor = new Map<string, Compiled>();
+  /** Every pattern used, in order of first use: lets a test compare them with Python's. */
   readonly compiled: { source: string; ignoreCase: boolean }[] = [];
   constructor(readonly uni: PyUnicode) {}
 
   compile(pattern: string, ignoreCase = false): PyPattern {
-    let source = pattern;
-    if (source.startsWith('(?i)')) {
-      source = source.slice(4);
+    let body = pattern;
+    if (body.startsWith('(?i)')) {
+      body = body.slice(4);
       ignoreCase = true;
     }
-    const key = (ignoreCase ? 'i' : '-') + source;
-    let p = this.cache.get(key);
+    const key = (ignoreCase ? 'i' : '-') + body;
+    let p = this.patterns.get(key);
     if (!p) {
-      const js = new Translator(source, ignoreCase, this.uni).translate();
-      p = { source: pattern, ignoreCase, re: new RegExp(js, 'gu'), sticky: new RegExp(js, 'yu') };
-      this.cache.set(key, p);
+      p = { source: pattern, ignoreCase, body };
+      new Translator(body, ignoreCase, this.uni, (set) => set).translate();   // refuse an unsupported pattern now
+      this.patterns.set(key, p);
       this.compiled.push({ source: pattern, ignoreCase });
     }
     return p;
   }
 
+  /** The pattern with Python's full sets (for the tests). */
+  full(p: PyPattern): RegExp {
+    return new RegExp(new Translator(p.body, p.ignoreCase, this.uni, (set) => set).translate(), 'gu');
+  }
+
+  /** The pattern compiled for the text s (exact on s). */
+  private regex(p: PyPattern, s: string): Compiled {
+    const above = new Set<number>();
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < NARROW_FROM) continue;
+      const cp = s.codePointAt(i)!;
+      above.add(cp);
+      if (cp > 0xffff) i++;
+    }
+    const points = [...above].sort((a, b) => a - b);
+    const key = (p.ignoreCase ? 'i' : '-') + p.body + '\u0000' + String.fromCodePoint(...points.filter((x) => x < 0xd800 || x > 0xdfff));
+    let c = this.compiledFor.get(key);
+    if (!c) {
+      const narrow: Narrow = (set) => {
+        const flat: number[] = [];
+        const b = set.bounds;
+        for (let i = 0; i < b.length && b[i] < NARROW_FROM; i += 2) flat.push(b[i], Math.min(b[i + 1], NARROW_FROM - 1));
+        const extra = points.filter((cp) => set.has(cp));
+        return extra.length ? new RangeSet(flat).union(RangeSet.of(extra)) : new RangeSet(flat);
+      };
+      const js = new Translator(p.body, p.ignoreCase, this.uni, narrow).translate();
+      c = { g: new RegExp(js, 'gu'), y: new RegExp(js, 'yu') };
+      if (this.compiledFor.size >= 4096) this.compiledFor.clear();
+      this.compiledFor.set(key, c);
+    }
+    return c;
+  }
+
   /** re.finditer */
   *finditer(p: PyPattern, s: string): Generator<PyMatch> {
-    const re = p.re;
+    const re = this.regex(p, s).g;
     re.lastIndex = 0;
     for (;;) {
       const m = re.exec(s);
       if (!m) return;
       if (m[0] === '') re.lastIndex = advance(s, re.lastIndex);
+      const lastIndex = re.lastIndex;
       yield wrap(m, s);
+      re.lastIndex = lastIndex;
     }
   }
 
   /** re.search */
   search(p: PyPattern, s: string): PyMatch | null {
-    p.re.lastIndex = 0;
-    const m = p.re.exec(s);
+    const re = this.regex(p, s).g;
+    re.lastIndex = 0;
+    const m = re.exec(s);
     return m ? wrap(m, s) : null;
   }
 
   /** re.match: anchored at the start */
   match(p: PyPattern, s: string): PyMatch | null {
-    p.sticky.lastIndex = 0;
-    const m = p.sticky.exec(s);
+    const re = this.regex(p, s).y;
+    re.lastIndex = 0;
+    const m = re.exec(s);
     return m ? wrap(m, s) : null;
   }
 
@@ -332,7 +382,7 @@ export class PyRe {
     if (typeof repl === 'string' && repl.includes('\\')) throw new Error('backslash templates are not supported');
     let out = '';
     let last = 0;
-    for (const m of this.finditer(p, s)) {
+    for (const m of [...this.finditer(p, s)]) {
       out += s.slice(last, m.start()) + (typeof repl === 'string' ? repl : repl(m));
       last = m.end();
     }
@@ -343,7 +393,7 @@ export class PyRe {
   split(p: PyPattern, s: string): (string | null)[] {
     const out: (string | null)[] = [];
     let last = 0;
-    for (const m of this.finditer(p, s)) {
+    for (const m of [...this.finditer(p, s)]) {
       out.push(s.slice(last, m.start()));
       for (let i = 1; ; i++) {
         let g: string | null;
@@ -358,9 +408,7 @@ export class PyRe {
 
   /** len(p.findall(s)) */
   count(p: PyPattern, s: string): number {
-    let n = 0;
-    for (const _ of this.finditer(p, s)) n++;
-    return n;
+    return [...this.finditer(p, s)].length;
   }
 }
 

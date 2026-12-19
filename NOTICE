@@ -1,0 +1,5 @@
+voca-wasm (voca.gottz.de)
+
+This repository is Apache-2.0 (LICENSE). src/text/ is a TypeScript translation of the German text stage of
+tiny-voca-de v0.2.0 (Apache-2.0); src/text/NOTICE says what was changed and carries tiny-voca-de's NOTICE.
+What the page serves and under which licences: tools/licenses/LICENSES.txt and web/SOURCE.txt.

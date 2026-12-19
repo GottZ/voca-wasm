@@ -6,6 +6,10 @@ One record per input:
 The trace holds, in order: "spell" (text after spell_de), "word" (every word the compound rule asks eSpeak about),
 "respell" (text after respell), "fix" (after fix_german_pronunciation), "many" (the pieces given to eSpeak in one
 run), once per text span. eSpeak itself is asked through `ask(request)`, which the caller supplies.
+
+No wrapper sits on the call chain from plan to respell_de._denglisch_part (the respell output is taken where
+fix_german_pronunciation receives it), so Python's recursion limit falls where it falls without the trace: CPython
+counts the frames below plan of the caller (test/text_ref.py: 3, test/text-pyodide.mjs: 2).
 """
 import json
 
@@ -33,8 +37,10 @@ def _ipa_many(pieces):
     return _ASK({"pieces": pieces})["ipas"]
 
 
-def _traced(kind, function):
+def _traced(kind, function, before=None):
     def wrapper(*args, **kwargs):
+        if before:
+            TRACE.append([before, args[0]])
         out = function(*args, **kwargs)
         TRACE.append([kind, out])
         return out
@@ -48,8 +54,7 @@ def install(ask):
     _text._word_ipa = _word_ipa
     _de.espeak_ipa_many = _ipa_many
     _sp.spell_de = _traced("spell", _sp.spell_de)
-    _re.respell = _traced("respell", _re.respell)
-    _ex.fix_german_pronunciation = _traced("fix", _ex.fix_german_pronunciation)
+    _ex.fix_german_pronunciation = _traced("fix", _ex.fix_german_pronunciation, before="respell")
 
 
 def _error(error):

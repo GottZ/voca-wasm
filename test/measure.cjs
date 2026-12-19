@@ -7,7 +7,7 @@
 //   node test/measure.cjs BASE_URL OUT.json [RUNS]
 const fs = require('fs');
 const os = require('os');
-const { launch, watch } = require('/root/kartoffel-wasm/test/lib/browser.cjs');
+const { launch, watch } = require('./lib/browser.cjs');
 const [base, outFile, runsArg = '3'] = process.argv.slice(2);
 const TEXTS = [
   'Das Update kommt nach dem Meeting um 14:30 Uhr, und das Feedback zum neuen Design war echt nice!',

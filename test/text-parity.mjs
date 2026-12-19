@@ -2,15 +2,18 @@
 // the same trace (text after spell_de, respell and the pronunciation fixes, every request to eSpeak), the same plan
 // (pieces, styles, tokens, stress) or the same exception, and the same replan.
 //
-//   node test/text-parity.mjs CORPUS.jsonl REF_DIR [--diff FILE] [--live]
+//   node test/text-parity.mjs CORPUS.jsonl REF_DIR [--diff FILE] [--live] [--py-stack BELOW,LIMIT]
 //
+// --py-stack: where Python's recursion limit lies for the records (src/text/context.ts): CPython in test/text_ref.py
+// 3,998; Pyodide in test/text-pyodide.mjs 2,998; without it the page's (1,998).
 // eSpeak answers come from REF_DIR/answers-*.jsonl (what eSpeak NG gave the Python run); --live asks the npm
 // espeak-ng 1.0.2 build in this process instead (one fresh instance per run, as the page's engine does).
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { loadText, META, TABLES } from './lib/text.mjs';
 
 const args = process.argv.slice(2);
-const [corpusFile, refDir] = args.filter((a) => !a.startsWith('--') && args[args.indexOf(a) - 1] !== '--diff');
+const [corpusFile, refDir] = args.filter((a, i) => !a.startsWith('--') && !['--diff', '--py-stack'].includes(args[i - 1]));
+const stackArg = args.includes('--py-stack') ? args[args.indexOf('--py-stack') + 1].split(',').map(Number) : null;
 const diffFile = args.includes('--diff') ? args[args.indexOf('--diff') + 1] : null;
 const live = args.includes('--live');
 const { TextFront, PythonError, pyJson } = await loadText();
@@ -34,6 +37,7 @@ let espeak = { ipa: async (piece) => answer({ text: rstripNl(piece) + '\n' }).ip
 if (live) espeak = await liveEspeak();
 
 const front = new TextFront(TABLES, espeak);
+if (stackArg) front.pyStack = { below: stackArg[0], limit: stackArg[1] };
 await front.check(META);
 const items = readJsonl(corpusFile);
 const asError = (e) => (e instanceof PythonError ? { error: [e.pyType, e.pyMessage] } : { error: ['JS', String(e?.message ?? e)] });

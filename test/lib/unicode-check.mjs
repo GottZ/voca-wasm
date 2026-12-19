@@ -1,7 +1,12 @@
 // Compares the text stage's Python character semantics with Python itself for every code point (expectations from
 // test/unicode_expect.py). Pure: runs under Node (test/text-unicode.mjs) and in a browser page (test/e2e-text.cjs).
 // `mod` is the bundle of src/text (PyUnicode, PyRe), `flags` the bytes of flags.bin, `strings` strings.json.
-export function checkUnicode(mod, tables, flags, strings, log = console.log) {
+// opts.stride: test the patterns on every n-th code point only (and on all below U+3000); opts.caseSample: test the
+// IGNORECASE literals on Python's matches and on this many random code points instead of all of them.
+export function checkUnicode(mod, tables, flags, strings, log = console.log, opts = {}) {
+  const stride = opts.stride ?? 1;
+  const timer = { t: Date.now() };
+  const phase = (name) => { log(`phase ${name}: ${Date.now() - timer.t} ms`); timer.t = Date.now(); };
   const { PyUnicode, PyRe } = mod;
   const uni = new PyUnicode(tables.unicode);
   const re = new PyRe(uni);
@@ -29,12 +34,14 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
     if (uni.format.has(cp) !== ((g & 1) !== 0)) fail('category Cf', hex(cp));
     if (uni.combining.has(cp) !== ((g & 2) !== 0)) fail('combining', hex(cp));
     if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    if (cp >= 0x3000 && cp % stride) continue;
     if (space.test(ch) !== ((f & 1) !== 0)) fail('\\s', hex(cp));
     if (digit.test(ch) !== isDecimal) fail('\\d', hex(cp));
     if (word.test(ch) !== isWord) fail('\\w', hex(cp));
     if (boundary.test('a' + ch) !== !isWord) fail('\\b', hex(cp));
     if (letters.test(ch) !== (isWord && !isDecimal && cp !== 0x5f)) fail('[^\\W\\d_]', hex(cp));
   }
+  phase('tables and patterns');
   const engine = { NFKC: 0, NFD: 0, lower: 0, upper: 0 };
   for (const form of ['NFKC', 'NFD']) {
     const changed = new Map(strings.single[form]);
@@ -46,6 +53,7 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
       if (ch.normalize(form) !== want) engine[form]++;
     }
   }
+  phase('NFKC, NFD');
   const cases = new Map(strings.cases.map(([cp, lo, up]) => [cp, [lo, up]]));
   for (let cp = 0; cp < 0x110000; cp++) {
     if (cp >= 0xd800 && cp <= 0xdfff) continue;
@@ -56,6 +64,7 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
     if (ch.toLowerCase() !== lo) engine.lower++;
     if (ch.toUpperCase() !== up) engine.upper++;
   }
+  phase('lower, upper');
   let seqEngine = 0;
   for (const [s, nfkc, nfd, lo, up] of strings.sequences) {
     if (uni.normalize(s, 'NFKC') !== nfkc) fail('NFKC sequence', JSON.stringify(s));
@@ -64,7 +73,10 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
     if (uni.upper_(s) !== up) fail('upper sequence', JSON.stringify(s));
     if (s.normalize('NFKC') !== nfkc || s.normalize('NFD') !== nfd || s.toLowerCase() !== lo || s.toUpperCase() !== up) seqEngine++;
   }
-  // re.IGNORECASE: the literals the case-insensitive patterns use, against every code point
+  phase('sequences');
+  // re.IGNORECASE: the literals the case-insensitive patterns use, against every code point (or a sample)
+  let sampleSeed = 7;
+  const sampled = opts.caseSample ? Array.from({ length: opts.caseSample }, () => { sampleSeed = (sampleSeed * 48271) % 2147483647; return sampleSeed % 0x110000; }) : null;
   const used = new Set(Array.from("abcdefghijklmnopqrstuvwxyzäöüßÄÖÜABCDEFGHIJKLMNOPQRSTUVWXYZ'- ", (c) => c.codePointAt(0)));
   let literals = 0;
   for (const [cp, want] of strings.ignoreCase) {
@@ -73,12 +85,15 @@ export function checkUnicode(mod, tables, flags, strings, log = console.log) {
     const c = String.fromCodePoint(cp);
     const r2 = full(/[A-Za-z0-9\u00c0-\u00ff]/.test(c) ? c : '\\' + c, true);
     const set = new Set(want);
-    for (let x = 0; x < 0x110000; x++) {
-      if (x >= 0xd800 && x <= 0xdfff) continue;
+    const xs = sampled ? [...want, ...sampled, ...Array.from({ length: 0x3000 }, (_, i) => i)] : null;
+    const each = (fn) => { if (xs) xs.forEach(fn); else for (let x = 0; x < 0x110000; x++) fn(x); };
+    each((x) => {
+      if (x >= 0xd800 && x <= 0xdfff) return;
       if (r2.test(String.fromCodePoint(x)) !== set.has(x)) fail('IGNORECASE', `${hex(cp)} ${hex(x)}`);
-    }
+    });
   }
-  const summary = `code points 0x110000; NFKC ${strings.single.NFKC.length} / NFD ${strings.single.NFD.length} single changes, ` +
+  phase('IGNORECASE');
+  const summary = `code points 0x110000${stride > 1 ? ` (patterns on every ${stride}th above U+3000)` : ''}${opts.caseSample ? `, IGNORECASE on Python's matches, U+0000-U+2FFF and ${opts.caseSample} random code points` : ''}; NFKC ${strings.single.NFKC.length} / NFD ${strings.single.NFD.length} single changes, ` +
     `${strings.sequences.length} sequences, ${strings.cases.length} case mappings, ${literals} IGNORECASE literals: ${errors} differences` +
     (errors ? ' ' + JSON.stringify(counts) : '') +
     `; the engine alone would differ on NFKC ${engine.NFKC}, NFD ${engine.NFD}, lower ${engine.lower}, upper ${engine.upper} code points and ${seqEngine} sequences`;

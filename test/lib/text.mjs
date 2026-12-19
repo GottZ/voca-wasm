@@ -7,8 +7,10 @@ export const ROOT = new URL('../..', import.meta.url).pathname;
 export const META = JSON.parse(readFileSync(ROOT + '.work/release/tiny-voca-de.json', 'utf8'));
 export const TABLES = JSON.parse(readFileSync(ROOT + 'src/text/tables.json', 'utf8'));
 
+// VOCA_TEXT_SRC: another copy of src/text (test/text-mutants.mjs)
 export async function loadText() {
-  const outfile = ROOT + 'build/text.mjs';
-  await build({ entryPoints: [ROOT + 'src/text/front.ts'], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', outfile, logLevel: 'warning' });
+  const src = process.env.VOCA_TEXT_SRC ?? ROOT + 'src/text';
+  const outfile = src === ROOT + 'src/text' ? ROOT + 'build/text.mjs' : src + '/../text.mjs';
+  await build({ entryPoints: [src + '/front.ts'], bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', outfile, logLevel: 'warning' });
   return import(pathToFileURL(outfile).href + '?' + Date.now());
 }
